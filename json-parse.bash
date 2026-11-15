@@ -339,6 +339,11 @@ _jp-parse-unicode-string() {
 	# turn the code-point hex string into an actual number
 	cp=$((16#$cp))
 
+	if ((0xDC00 <= cp && cp <= 0xDFFF)); then
+		_jp-error 'invalid lone low surrogate found'
+		return 1
+	fi
+
 	# check for surrogate pair
 	if ((0xD800 <= cp && cp <= 0xDBFF)); then
 		local high_cp=$cp

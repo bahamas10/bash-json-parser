@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# BUG-16 - lone low surrogate escapes produce invalid UTF-8 output
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+json-parse <<< '"\uDC00"'; echo "rc=$?"
+out=$JSONREPLY
+printf 'decoded bytes:'; printf '%s' "$out" | od -An -tx1
+printf '%s' "$out" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 \
+	&& echo "iconv: valid UTF-8" || echo "iconv: INVALID UTF-8"
+
+echo "== feeding the parser's own output back in:"
+json-parse <<< "\"$out\""; echo "rc=$?"
+
+if command -v jq >/dev/null; then
+	echo "== jq replaces it with U+FFFD instead:"
+	jq -j . <<< '"\uDC00"' | od -An -tx1
+fi

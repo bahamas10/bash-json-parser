@@ -159,7 +159,11 @@ _jp-parse-object() {
 
 	_jp-skip-whitespace
 
-	declare -Ag JSONREPLY=()
+	if ! declare -Ag _jp_object_result=(); then
+		_jp-error 'could not created object result'
+		return 1
+	fi
+	local -n out=_jp_object_result
 
 	local c=${_jp_input:_jp_idx:1}
 	if [[ $c == '}' ]]; then
@@ -194,7 +198,7 @@ _jp-parse-object() {
 			case "$c" in
 				[0-9] | '-')
 					typ='number'
-					declare -Agi JSONREPLY
+					declare -Agi _jp_object_result=()
 					;;
 				'"') typ='string';;
 				*)
@@ -211,7 +215,7 @@ _jp-parse-object() {
 
 		_jp-skip-whitespace
 
-		JSONREPLY[$key]=$value
+		out[$key]=$value
 
 		c=${_jp_input:_jp_idx:1}
 		((_jp_idx++))
@@ -241,7 +245,11 @@ _jp-parse-array() {
 
 	_jp-skip-whitespace
 
-	declare -ag JSONREPLY=()
+	if ! declare -ag _jp_array_result=(); then
+		_jp-error 'could not created array result'
+		return 1
+	fi
+	local -n out=_jp_array_result
 
 	local c=${_jp_input:_jp_idx:1}
 	if [[ $c == ']' ]]; then
@@ -252,7 +260,10 @@ _jp-parse-array() {
 	# peek the first value and determine type
 	local typ
 	case "$c" in
-		[0-9] | '-') typ='number';;
+		[0-9] | '-')
+			declare -agi _jp_array_result=()
+			typ='number'
+			;;
 		'"') typ='string';;
 		*)
 			_jp-error 'arrays can only contain numbers or strings'
@@ -270,7 +281,7 @@ _jp-parse-array() {
 		esac
 		_jp-skip-whitespace
 
-		JSONREPLY+=("$value")
+		out+=("$value")
 
 		c=${_jp_input:_jp_idx:1}
 		((_jp_idx++))
@@ -519,8 +530,6 @@ _jp-error() {
 
 # take JSON data from stdin, parse it, and return the variable that is set
 json-parse() {
-	unset JSONREPLY
-
 	local LC_ALL=C.UTF-8
 	local _jp_idx=0
 	local _jp_len=0
@@ -547,24 +556,27 @@ json-parse() {
 	c=${_jp_input:_jp_idx:1}
 	printf -v b '%d' "'$c"
 
+	local result_name
 	case "$c" in
 		'"')
 			local s
 			s=${| _jp-parse-string; } || return 1
-			declare -g JSONREPLY
-			JSONREPLY=$s
+			declare -g _jp_string_result="$s"
+			result_name=_jp_string_result
 			;;
 		[0-9] | '-')
 			local num
 			num=${| _jp-parse-number; } || return 1
-			declare -gi JSONREPLY
-			JSONREPLY=$num
+			declare -gi _jp_num_result="$num"
+			result_name=_jp_num_result
 			;;
 		'[')
 			_jp-parse-array || return 1
+			result_name=_jp_array_result
 			;;
 		'{')
 			_jp-parse-object || return 1
+			result_name=_jp_object_result
 			;;
 		't' | 'f' | 'n')
 			_jp-error 'null/true/false unsupported'
@@ -584,10 +596,16 @@ json-parse() {
 		return 1
 	fi
 
+	# finally, set the out variable
+	if ! declare -gn JSONREPLY=$result_name; then
+		_jp-error 'could not set JSONREPLY variable'
+		return 1
+	fi
+
 	return 0
 }
 
 if ! (return 0 &>/dev/null); then
 	json-parse "$@" || exit 1
-	declare -p JSONREPLY
+	declare -p JSONREPLY "${!JSONREPLY}"
 fi

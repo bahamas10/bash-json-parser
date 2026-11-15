@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# BUG-24 - wrong / misleading error messages
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+echo "== stale offset (from previous call) / empty offset after success"
+json-parse <<< '[1,2,x]'
+printf '"\xff"' | json-parse
+json-parse <<< '1'
+printf '"\xff"' | json-parse
+
+echo "== user error reported as internal error, typo 'allinput'"
+json-parse <<< '1 2'
+
+echo "== internal function names leak into user-facing errors"
+json-parse <<< '{a:1}'
+json-parse <<< '[1,"x"]'
+
+echo "== low surrogate printed in decimal instead of hex"
+json-parse <<< '"\uD800\u0041"'
+
+echo "== offsets are characters, not bytes"
+json-parse <<< '"ééé" x'

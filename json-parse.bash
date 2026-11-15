@@ -378,7 +378,9 @@ _jp-parse-unicode-string() {
 
 		low_cp=$((16#$low_cp))
 		if ! ((0xDC00 <= low_cp && low_cp <= 0xDFFF)); then
-			_jp-error "invalid unicode surrogate pair low code point: ${low_cp@Q}"
+			local hex
+			printf -v hex '%04x' "$low_cp"
+			_jp-error "invalid unicode surrogate pair low code point: $hex"
 			return 1
 		fi
 
@@ -575,6 +577,7 @@ _jp-debug() {
 }
 
 _jp-error() {
+	# this is wrong because of chunking and not being bytes
 	echo "[json-parse] error at offset $_jp_idx: $*" >&2
 }
 
@@ -658,7 +661,7 @@ _jp-json-parse() {
 
 	# we are done parsing, ensure things look right
 	if ((_jp_total_idx != _jp_len)); then
-		_jp-error 'internal inconsistency - all input not consumed'
+		_jp-error 'all input not consumed'
 		return 1
 	fi
 

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# BUG-20 - caller's nocasematch shopt changes the accepted grammar
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+shopt -s nocasematch
+json-parse <<< '"\U00e9 \N \T"'
+echo "rc=$?"
+declare -p ${!JSONREPLY}
+
+json-parse <<< '"\uD83D\UDE00"'
+echo "rc=$?"
+declare -p ${!JSONREPLY}

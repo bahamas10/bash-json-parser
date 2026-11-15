@@ -579,7 +579,7 @@ _jp-error() {
 }
 
 # take JSON data from stdin, parse it, and return the variable that is set
-json-parse() {
+_jp-json-parse() {
 	if ! local LC_ALL=C.UTF-8; then
 		_jp-error 'cannot set locale'
 		return 1
@@ -669,6 +669,26 @@ json-parse() {
 	fi
 
 	return 0
+}
+
+json-parse() {
+	# pattern matching must be case sensitive
+	local code
+	local nocasematch='false'
+
+	if shopt -q nocasematch; then
+		nocasematch='true'
+		shopt -u nocasematch
+	fi
+
+	_jp-json-parse "$@"
+	code=$?
+
+	if $nocasematch; then
+		shopt -s nocasematch
+	fi
+
+	return "$code"
 }
 
 if ! (return 0 &>/dev/null); then

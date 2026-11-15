@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# BUG-19 - unescaped control characters (U+0000-U+001F) are accepted inside strings
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+json-parse <<< $'"line1\nline2\ttab\e[31mred"'
+echo "rc=$?"
+declare -p "${!JSONREPLY}"
+
+json-parse <<< $'{"a\nb":"c"}'
+echo "rc=$?"
+declare -p "${!JSONREPLY}"

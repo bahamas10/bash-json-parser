@@ -440,7 +440,7 @@ _jp-parse-special-string() {
 # parse a string starting at the first '"' character
 _jp-parse-string() {
 	local s=''
-	local c
+	local c b
 
 	c=${_jp_input:_jp_idx:1}
 	if [[ $c != '"' ]]; then
@@ -462,7 +462,12 @@ _jp-parse-string() {
 	local closed='false'
 	for (( ; _jp_idx < _jp_len; _jp_idx++)); do
 		c=${_jp_input:_jp_idx:1}
-		#printf -v b '%d' "'$c"
+		printf -v b '%d' "'$c"
+
+		if ((b < 0x20)); then
+			_jp-error 'character below 0x20 must be escaped'
+			return 1
+		fi
 
 		case "$c" in
 			'\')

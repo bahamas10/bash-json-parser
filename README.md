@@ -43,6 +43,7 @@ Known Limitations
 -----------------
 
 1. Does not work if your code uses `set -e`.
+2. Does not work if your code uses `set -u`.
 
 YouTube
 -------

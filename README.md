@@ -6,6 +6,10 @@ JSON Parser in pure bash
 Exposes a `json-parse` function that will read a JSON string given on stdin
 and sets a global variable JSONREPLY with the parsed data.
 
+This is meant for educational purposes only - literally don't expect anything to
+work in this repo at all lol. It was made for entertainment purposes on YouTube
+(linked below).
+
 Usage
 -----
 
@@ -13,6 +17,26 @@ Usage
 json-parse <<< '{"foo":"bar"}' || exit 1
 echo "${JSONREPLY[foo]}"
 # => "bar"
+```
+
+```bash
+json-parse <<< 5
+# JSONREPLY will be "5" with "-i" set
+
+json-parse <<< "hello"
+# JSONREPLY will be "hello" with no flags set
+
+json-parse <<< '["foo","bar"]'
+# JSONREPLY will be ("foo", "bar") with "-a" set
+
+json-parse <<< '[1,2]'
+# JSONREPLY will be ("1", "2") with "-ai" set
+
+json-parse <<< '{"foo":"bar"}'
+# JSONREPLY will be ([foo]="bar") with "-A" set
+
+json-parse <<< '{"foo":1}'
+# JSONREPLY will be ([foo]="1") with "-Ai" set
 ```
 
 YouTube

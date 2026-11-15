@@ -46,6 +46,7 @@ Known Limitations
 2. Does not work if your code uses `set -u`.
 3. Requires bash 5.3 or newer.
 4. Only supports a very small subset of the JSON spec.
+5. A number of "-0" is treated as "0" (the sign is lost).
 
 YouTube
 -------

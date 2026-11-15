@@ -562,7 +562,11 @@ _jp-error() {
 
 # take JSON data from stdin, parse it, and return the variable that is set
 json-parse() {
-	local LC_ALL=C.UTF-8
+	if ! local LC_ALL=C.UTF-8; then
+		_jp-error 'cannot set locale'
+		return 1
+	fi
+
 	local _jp_idx=0
 	local _jp_len=0
 	local _jp_input=''

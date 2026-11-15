@@ -361,7 +361,7 @@ _jp-parse-unicode-string() {
 		local s=${_jp_input:_jp_idx+1:2}
 
 		if [[ $s != '\u' ]]; then
-			_jp-error "invalid surrogate pair: $s"
+			_jp-error "invalid surrogate pair: ${s@Q}"
 			return 1
 		fi
 
@@ -521,7 +521,7 @@ _jp-parse-number() {
 		esac
 		((digits++))
 		if ((digits >= 100)); then
-			_jp-error "number too long: $num"
+			_jp-error "number too long: ${num@Q}"
 			return 1
 		fi
 	done
@@ -543,7 +543,7 @@ _jp-parse-number() {
 	# check for overflow
 	local parsed
 	if ! printf -v parsed '%d' "$num"; then
-		_jp-error "invalid number given: $num"
+		_jp-error "invalid number given: ${num@Q}"
 		return 1
 	fi
 
@@ -644,7 +644,7 @@ json-parse() {
 			return 1
 			;;
 		*)
-			_jp-error "unknown json value: $c"
+			_jp-error "unknown json value: ${c@Q}"
 			return 1
 			;;
 	esac

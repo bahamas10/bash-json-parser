@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# BUG-18 - raw input characters are echoed into error messages (terminal escape injection)
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+# ESC c = RIS (full terminal reset / clear screen). Shown via cat -v so this
+# script does not reset your terminal. Remove '| cat -v' to see the effect.
+printf '"\\uD800\033c"' | json-parse 2>&1 | cat -v
+printf '\033'            | json-parse 2>&1 | cat -v

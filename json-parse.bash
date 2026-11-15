@@ -33,11 +33,19 @@ _jp-skip-whitespace() {
 		    b == 0x0d
 		)) || break
 	done
+	_jp-prune-input
+}
+
+_jp-prune-input() {
+	((_jp_total_idx += _jp_idx))
+	_jp_input=${_jp_input:_jp_idx}
+	_jp_idx=0
 }
 
 # validate strings that bash supports (no nul support)
 _jp-validate-utf8() {
 	local s=$1
+	local chunk_size=20
 
 	# 0xxxxxxx                            1 byte,  7 bits
 	# 110xxxxx 10xxxxxx                   2 bytes, 11 bits
@@ -45,14 +53,21 @@ _jp-validate-utf8() {
 	# 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx 4 bytes, 21 bits
 
 	local LC_ALL=C
-	local _jp_len=${#s}
+	local len=${#s}
 
 	local i=0
-	while ((i < _jp_len)); do
-		local cp b1 b2 b3 b4 n
+	local offset=-$chunk_size
+	local chunk
+	local cp b1 b2 b3 b4 n cur
+	while ((i < len)); do
+		if (( (i / chunk_size) != (offset / chunk_size) )); then
+			offset=$i
+			chunk=${s:i:chunk_size+4}
+		fi
+		cur=${chunk:i-offset:4}
 
 		# grab first byte
-		printf -v b1 '%d' "'${s:i:1}"
+		printf -v b1 '%d' "'${cur:0:1}"
 
 		# check: b is 0xxxxxxx (1 octet)
 		if (( (b1 & 2#10000000) == 0 )); then
@@ -67,9 +82,9 @@ _jp-validate-utf8() {
 			# 2 byte character
 			n=2
 
-			(( i + 1 < _jp_len )) || return 1
+			(( i + 1 < len )) || return 1
 
-			printf -v b2 '%d' "'${s:i+1:1}"
+			printf -v b2 '%d' "'${cur:1:1}"
 
 			(( (b2 & 2#11000000) == 2#10000000 )) || return 1
 
@@ -84,10 +99,10 @@ _jp-validate-utf8() {
 			# 3 byte character
 			n=3
 
-			(( i + 2 < _jp_len )) || return 1
+			(( i + 2 < len )) || return 1
 
-			printf -v b2 '%d' "'${s:i+1:1}"
-			printf -v b3 '%d' "'${s:i+2:1}"
+			printf -v b2 '%d' "'${cur:1:1}"
+			printf -v b3 '%d' "'${cur:2:1}"
 
 			(( (b2 & 2#11000000) == 2#10000000 )) || return 1
 			(( (b3 & 2#11000000) == 2#10000000 )) || return 1
@@ -104,11 +119,11 @@ _jp-validate-utf8() {
 			# 4 byte character
 			n=4
 
-			(( i + 3 < _jp_len )) || return 1
+			(( i + 3 < len )) || return 1
 
-			printf -v b2 '%d' "'${s:i+1:1}"
-			printf -v b3 '%d' "'${s:i+2:1}"
-			printf -v b4 '%d' "'${s:i+3:1}"
+			printf -v b2 '%d' "'${cur:1:1}"
+			printf -v b3 '%d' "'${cur:2:1}"
+			printf -v b4 '%d' "'${cur:3:1}"
 
 			(( (b2 & 2#11000000) == 2#10000000 )) || return 1
 			(( (b3 & 2#11000000) == 2#10000000 )) || return 1
@@ -119,7 +134,7 @@ _jp-validate-utf8() {
 				((b1 & 2#00000111) << 18) |
 				((b2 & 2#00111111) << 12) |
 				((b3 & 2#00111111) << 6) |
-				 (b4 & 2#00111111)
+				(b4 & 2#00111111)
 			))
 		else
 			return 1
@@ -443,6 +458,9 @@ _jp-parse-string() {
 				;;
 			*) s+=$c;;
 		esac
+		if ((_jp_idx >= 100)); then
+			_jp-prune-input
+		fi
 	done
 
 	if ! $closed; then
@@ -468,6 +486,8 @@ _jp-parse-number() {
 
 	((_jp_idx++))
 
+	# sanity check, a number can only be so long
+	local digits=0
 	for (( ; _jp_idx < _jp_len; _jp_idx++)); do
 		c=${_jp_input:_jp_idx:1}
 		#printf -v b '%d' "'$c"
@@ -480,6 +500,11 @@ _jp-parse-number() {
 				;;
 			*) break;;
 		esac
+		((digits++))
+		if ((digits >= 100)); then
+			_jp-error "number too long: $num"
+			return 1
+		fi
 	done
 
 	# got *something* like a number - validate it
@@ -503,6 +528,7 @@ _jp-parse-number() {
 		return 1
 	fi
 
+	_jp-prune-input
 	REPLY=$parsed
 }
 
@@ -534,6 +560,7 @@ json-parse() {
 	local _jp_idx=0
 	local _jp_len=0
 	local _jp_input=''
+	local _jp_total_idx=0
 
 	# read the data into a string
 	local code
@@ -602,7 +629,7 @@ json-parse() {
 	_jp-skip-whitespace
 
 	# we are done parsing, ensure things look right
-	if ((_jp_idx != _jp_len)); then
+	if ((_jp_total_idx != _jp_len)); then
 		_jp-error 'internal inconsistency - all input not consumed'
 		return 1
 	fi

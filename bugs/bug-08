@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# BUG-08 - quadratic parse time (CPU DoS)
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+now() { local t=${EPOCHREALTIME/[.,]/}; echo "$t"; }
+for n in 4000 8000 16000 32000; do
+	printf -v s '%*s' "$n" ''
+	s=${s// /a}
+	t0=$(now)
+	json-parse <<< "\"$s\"" || exit 1
+	t1=$(now)
+	printf 'string of %6d bytes: %6d ms\n' "$n" $(( (t1 - t0) / 1000 ))
+done
+echo "(each doubling of input roughly quadruples the time => O(n^2))"

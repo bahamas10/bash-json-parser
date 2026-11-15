@@ -48,6 +48,7 @@ Known Limitations
 4. Only supports a very small subset of the JSON spec.
 5. A number of "-0" is treated as "0" (the sign is lost).
 6. The test suite sucks lmao.
+7. If run in a pipeline the JSONREPLY variable will not be set.
 
 YouTube
 -------

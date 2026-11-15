@@ -165,7 +165,8 @@ _jp-parse-object() {
 	# " {"foo": "bar" } "
 	#   |
 	#  _jp_idx
-	local c=${_jp_input:_jp_idx:1}
+	local c
+	c=${_jp_input:_jp_idx:1}
 	if [[ $c != '{' ]]; then
 		_jp-error 'internal failed parse object'
 		return 1
@@ -180,7 +181,7 @@ _jp-parse-object() {
 	fi
 	local -n out=_jp_object_result
 
-	local c=${_jp_input:_jp_idx:1}
+	c=${_jp_input:_jp_idx:1}
 	if [[ $c == '}' ]]; then
 		((_jp_idx++))
 		return 0
@@ -259,7 +260,8 @@ _jp-parse-array() {
 	# " [1,2,3]"
 	#   |
 	#  _jp_idx
-	local c=${_jp_input:_jp_idx:1}
+	local c
+	c=${_jp_input:_jp_idx:1}
 	if [[ $c != '[' ]]; then
 		_jp-error 'internal failed parse array'
 		return 1
@@ -274,7 +276,7 @@ _jp-parse-array() {
 	fi
 	local -n out=_jp_array_result
 
-	local c=${_jp_input:_jp_idx:1}
+	c=${_jp_input:_jp_idx:1}
 	if [[ $c == ']' ]]; then
 		((_jp_idx++))
 		return 0
@@ -456,7 +458,7 @@ _jp-parse-string() {
 	c=${_jp_input:_jp_idx:1}
 	if [[ $c == '"' ]]; then
 		((_jp_idx++))
-		printf ''
+		REPLY=''
 		return 0
 	fi
 
@@ -621,9 +623,8 @@ _jp-json-parse() {
 	_jp-skip-whitespace
 
 	# parse the value seen
-	local b c
+	local c
 	c=${_jp_input:_jp_idx:1}
-	printf -v b '%d' "'$c"
 
 	local result_name
 	case "$c" in

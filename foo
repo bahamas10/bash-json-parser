@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-
-. ./json-parse.bash
-set -e
-json-parse <<< '{"a":"b"}'
-echo hi

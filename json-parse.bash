@@ -186,6 +186,7 @@ _jp-parse-object() {
 		return 0
 	fi
 
+	local -A seen=()
 	local key value typ
 	while true; do
 		# get the key
@@ -195,6 +196,13 @@ _jp-parse-object() {
 			_jp-error 'object cannot contain empty key'
 			return 1
 		fi
+
+		if [[ -n ${seen[$key]} ]]; then
+			_jp-error "duplicate key in object found: ${key@Q}"
+			return 1
+		fi
+		seen[$key]=1
+
 		_jp-skip-whitespace
 
 		c=${_jp_input:_jp_idx:1}

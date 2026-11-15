@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# BUG-17 - duplicate keys are silently accepted, last one wins
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+json-parse <<< '{"role":"user","role":"admin"}'
+echo "rc=$?"
+declare -p "${!JSONREPLY}"

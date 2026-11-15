@@ -44,6 +44,7 @@ Known Limitations
 
 1. Does not work if your code uses `set -e`.
 2. Does not work if your code uses `set -u`.
+3. Requires bash 5.3 or newer.
 
 YouTube
 -------

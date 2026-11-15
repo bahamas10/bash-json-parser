@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 
-declare -i foo
-foo=$1
-echo "$foo"
+. ./json-parse.bash
+set -e
+json-parse <<< '{"a":"b"}'
+echo hi

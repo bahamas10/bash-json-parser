@@ -39,6 +39,11 @@ json-parse <<< '{"foo":1}'
 # JSONREPLY will be ([foo]="1") with "-Ai" set
 ```
 
+Known Limitations
+-----------------
+
+1. Does not work if your code uses `set -e`.
+
 YouTube
 -------
 

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# BUG-13 - failed parse leaves partial data in JSONREPLY and the raw input in _jp_input
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+json-parse <<< '{"role":"admin","password":"hunter2","oops":}'
+echo "rc=$?"
+declare -p JSONREPLY
+declare -p _jp_input _jp_idx _jp_len

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# BUG-14 - set -e / ERR traps: json-parse aborts the caller on valid input
+JP=${JP:-./json-parse.bash}
+
+echo "== set -e"
+bash -c '. "$1"; set -e; json-parse <<< "{\"a\":\"b\"}"; echo "parsed: ${JSONREPLY[a]}"' _ "$JP"
+echo "script exit status: $? (nothing after json-parse ran)"
+
+echo "== set -E + ERR trap"
+bash -c '. "$1"; set -E; trap "echo \"ERR trap fired at line \$LINENO\" >&2" ERR
+          json-parse <<< "{\"a\":\"b\"}"; echo "parsed: ${JSONREPLY[a]}"' _ "$JP"

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# BUG-10 - \u0000 is silently dropped -> different strings/keys collide
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+json-parse <<< '"ad\u0000min"'; echo "rc=$?"; declare -p JSONREPLY
+json-parse <<< '{"admin\u0000":"attacker","admin":"x"}'; echo "rc=$?"; declare -p JSONREPLY
+json-parse <<< '{"role":"user","role\u0000":"admin"}'; echo "rc=$?"; declare -p JSONREPLY
+
+if command -v jq >/dev/null; then
+	echo "== jq on the same document, for reference:"
+	jq -c '{role, nkeys: length}' <<< '{"role":"user","role\u0000":"admin"}'
+fi

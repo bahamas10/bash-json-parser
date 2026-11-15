@@ -233,7 +233,7 @@ _jp-parse-object() {
 		case "$typ" in
 			number) value=${| _jp-parse-number; } || return 1;;
 			string) value=${| _jp-parse-string; } || return 1;;
-			*) exit 1;;
+			*) return 1;; # error alread emitted
 		esac
 
 		_jp-skip-whitespace
@@ -300,7 +300,7 @@ _jp-parse-array() {
 		case "$typ" in
 			number) value=${| _jp-parse-number; } || return 1;;
 			string) value=${| _jp-parse-string; } || return 1;;
-			*) exit 1;;
+			*) return 1;;
 		esac
 		_jp-skip-whitespace
 

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# BUG-05 - removing a field with an attacker chosen key runs code, because the
+# attacker also picks a non object type (BUG-06) so the unset subscript is
+# arithmetic. Default bash, no shadowing.
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+if [[ $1 == --interactive && -t 0 ]]; then
+	key='x[$(bash -i <>/dev/tty >&0 2>&0)]'
+else
+	key='x[$(bash -c "echo; echo [+] shell while deleting a field; id" >&2)]'
+fi
+
+# consumer wants to drop a user named field before using the data
+drop() { json-parse <<< "$1"; unset "JSONREPLY[$2]"; }
+
+# attacker sends an array instead of the expected object
+drop '["keep"]' "$key"
+echo "survived"

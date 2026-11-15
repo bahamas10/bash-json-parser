@@ -536,7 +536,18 @@ json-parse() {
 	local _jp_input=''
 
 	# read the data into a string
+	local code
 	IFS= read -r -d '' _jp_input
+	code=$?
+
+	if ((code == 0)); then
+		_jp-error 'input contains NUL'
+		return 1
+	fi
+	if ((code > 128)); then
+		_jp-error 'input timed out while reading'
+		return 1
+	fi
 
 	# validate it as UTF-8
 	if ! _jp-validate-utf8 "$_jp_input"; then
@@ -592,7 +603,7 @@ json-parse() {
 
 	# we are done parsing, ensure things look right
 	if ((_jp_idx != _jp_len)); then
-		_jp-error 'internal inconsistency - allinput not consumed'
+		_jp-error 'internal inconsistency - all input not consumed'
 		return 1
 	fi
 
@@ -608,4 +619,6 @@ json-parse() {
 if ! (return 0 &>/dev/null); then
 	json-parse "$@" || exit 1
 	declare -p JSONREPLY "${!JSONREPLY}"
+
+	echo "flags = ${JSONREPLY@a}"
 fi

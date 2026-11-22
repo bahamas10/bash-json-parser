@@ -42,13 +42,11 @@ json-parse <<< '{"foo":1}'
 Known Limitations
 -----------------
 
-1. Does not work if your code uses `set -e`.
-2. Does not work if your code uses `set -u`.
-3. Requires bash 5.3 or newer.
-4. Only supports a very small subset of the JSON spec.
-5. A number of "-0" is treated as "0" (the sign is lost).
-6. The test suite sucks lmao.
-7. If run in a pipeline the JSONREPLY variable will not be set.
+1. Requires bash 5.3 or newer.
+2. Only supports a very small subset of the JSON spec.
+3. A number of "-0" is treated as "0" (the sign is lost).
+4. The test suite sucks lmao.
+5. If run in a pipeline the JSONREPLY variable will not be set.
 
 YouTube
 -------

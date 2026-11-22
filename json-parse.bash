@@ -676,6 +676,10 @@ _jp-json-parse() {
 }
 
 json-parse() {
+	# save the shell options and restore them upon completion
+	local -
+	set +eu
+
 	# pattern matching must be case sensitive
 	local code
 	local nocasematch='false'
@@ -697,7 +701,8 @@ json-parse() {
 
 if ! (return 0 &>/dev/null); then
 	json-parse "$@" || exit 1
-	declare -p JSONREPLY "${!JSONREPLY}"
+	declare -p JSONREPLY
+	declare -p "${!JSONREPLY}"
 
-	echo "flags = ${JSONREPLY@a}"
+	echo "flags = ${!JSONREPLY@a}"
 fi

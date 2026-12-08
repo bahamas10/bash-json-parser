@@ -176,7 +176,7 @@ _jp-parse-object() {
 	_jp-skip-whitespace
 
 	if ! declare -Ag _jp_object_result=(); then
-		_jp-error 'could not created object result'
+		_jp-error 'could not create object result'
 		return 1
 	fi
 	local -n out=_jp_object_result

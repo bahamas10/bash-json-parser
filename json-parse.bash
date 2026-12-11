@@ -1,708 +1,685 @@
 #
 # JSON Parser in pure bash
 #
-# Exposes a `json-parse` function that will read a JSON string given on stdin
-# and sets a global variable JSONREPLY with the parsed data.
+# Source this file and call json-parse with a JSON document on stdin.
+# JSONREPLY references the native Bash result on success.
 #
-# # Created
-# Author: Dave Eddy <ysap@daveeddy.com>
+# Original author: Dave Eddy <ysap@daveeddy.com>
 # Date: October 24, 2026
 # License: MIT
 #
-# # Contributors
-# - Dave Eddy <ysap@daveeddy.com>
 
-# ws = *(
-# %x20 /              ; Space
-# %x09 /              ; Horizontal tab
-# %x0A /              ; Line feed or New line
-# %x0D )              ; Carriage return
-#
-# move the _jp_idx pointer to the next char that is not whitespace, or to
-# the end of the _jp_input
-_jp-skip-whitespace() {
-	local b c
-	for (( ; _jp_idx < _jp_len; _jp_idx++)); do
-		c=${_jp_input:_jp_idx:1}
-		printf -v b '%d' "'$c"
-
-		((
-		    b == 0x20 ||
-		    b == 0x09 ||
-		    b == 0x0a ||
-		    b == 0x0d
-		)) || break
-	done
-	_jp-prune-input
+_jp-error() {
+	printf '[json-parse] error at offset %d: %s\n' "$1" "$2" >&2
+	return 1
 }
 
-_jp-prune-input() {
-	((_jp_total_idx += _jp_idx))
-	_jp_input=${_jp_input:_jp_idx}
-	_jp_idx=0
+# Keep the lexer error until the parser has checked the preceding tokens.
+_jp-lex-error() {
+	_jp_lex_offset=$1
+	_jp_lex_message=$2
+	return 1
 }
 
-# validate strings that bash supports (no nul support)
-_jp-validate-utf8() {
-	local s=$1
-	local chunk_size=20
+# For a timed stream, let Bash enforce TMOUT on one read, as upstream did.
+# The lexer subsequently takes bounded slices from this input.
+_jp-read-timed() {
+	local _jp_status=0 || return 1
+	_jp_clock_start=${EPOCHREALTIME/./}
+	read -r -d '' _jp_timed_input || _jp_status=$?
 
-	# 0xxxxxxx                            1 byte,  7 bits
-	# 110xxxxx 10xxxxxx                   2 bytes, 11 bits
-	# 1110xxxx 10xxxxxx 10xxxxxx          3 bytes, 16 bits
-	# 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx 4 bytes, 21 bits
-
-	local LC_ALL=C
-	local len=${#s}
-
-	local i=0
-	local offset=-$chunk_size
-	local chunk
-	local cp b1 b2 b3 b4 n cur
-	while ((i < len)); do
-		if (( (i / chunk_size) != (offset / chunk_size) )); then
-			offset=$i
-			chunk=${s:i:chunk_size+4}
-		fi
-		cur=${chunk:i-offset:4}
-
-		# grab first byte
-		printf -v b1 '%d' "'${cur:0:1}"
-
-		# check: b is 0xxxxxxx (1 octet)
-		if (( (b1 & 2#10000000) == 0 )); then
-			# 1 byte character, ASCII
-			n=1
-
-			# 0xxxxxxx
-			cp=$(( b1 & 2#01111111 ))
-
-		# check: b is 110xxxxx (2 octet)
-		elif (( (b1 & 2#11100000) == 2#11000000 )); then
-			# 2 byte character
-			n=2
-
-			(( i + 1 < len )) || return 1
-
-			printf -v b2 '%d' "'${cur:1:1}"
-
-			(( (b2 & 2#11000000) == 2#10000000 )) || return 1
-
-			# 110xxxxx 10xxxxxx
-			cp=$((
-				((b1 & 2#00011111) << 6) |
-				 (b2 & 2#00111111)
-			))
-
-		# check: b is 1110xxxx (3 octet)
-		elif (( (b1 & 2#11110000) == 2#11100000 )); then
-			# 3 byte character
-			n=3
-
-			(( i + 2 < len )) || return 1
-
-			printf -v b2 '%d' "'${cur:1:1}"
-			printf -v b3 '%d' "'${cur:2:1}"
-
-			(( (b2 & 2#11000000) == 2#10000000 )) || return 1
-			(( (b3 & 2#11000000) == 2#10000000 )) || return 1
-
-			# 1110xxxx 10xxxxxx 10xxxxxx
-			cp=$((
-				((b1 & 2#00001111) << 12) |
-				((b2 & 2#00111111) << 6) |
-				 (b3 & 2#00111111)
-			))
-
-		# check: b is 11110xxx (4 octet)
-		elif (( (b1 & 2#11111000) == 2#11110000 )); then
-			# 4 byte character
-			n=4
-
-			(( i + 3 < len )) || return 1
-
-			printf -v b2 '%d' "'${cur:1:1}"
-			printf -v b3 '%d' "'${cur:2:1}"
-			printf -v b4 '%d' "'${cur:3:1}"
-
-			(( (b2 & 2#11000000) == 2#10000000 )) || return 1
-			(( (b3 & 2#11000000) == 2#10000000 )) || return 1
-			(( (b4 & 2#11000000) == 2#10000000 )) || return 1
-
-			# 11110xxx 10xxxxxx 10xxxxxx 10xxxxxx
-			cp=$((
-				((b1 & 2#00000111) << 18) |
-				((b2 & 2#00111111) << 12) |
-				((b3 & 2#00111111) << 6) |
-				(b4 & 2#00111111)
-			))
-		else
+	case $_jp_status in
+		1) _jp_drained=1;;
+		0) _jp_nul=${#_jp_timed_input};;
+		*)
+			_jp-error "${#_jp_timed_input}" 'input read interrupted or timed out'
 			return 1
+			;;
+	esac
+	_jp_timed=1
+}
+
+# Consume unread stdin even when tokenization stops in the first block.
+# NUL is just another byte here. read -N skips it while discarding input.
+_jp-drain() {
+	local _jp_discard _jp_status _jp_remaining _jp_now || return 1
+	local _jp_budget _jp_whole _jp_fraction _jp_deadline=0 || return 1
+
+	if ((_jp_timed)); then
+		# Share the original deadline when draining bytes after a raw NUL.
+		printf -v _jp_budget '%.6f' "$TMOUT" 2>/dev/null || _jp_budget=0.000000
+		_jp_whole=${_jp_budget%.*}
+		_jp_fraction=${_jp_budget#*.}
+		if [[ $_jp_whole == +([0-9]) && $_jp_fraction == +([0-9]) &&
+			${#_jp_whole} -le 12 && $_jp_budget != 0.000000 ]]; then
+			((_jp_deadline = _jp_clock_start + 10#$_jp_whole * 1000000 +
+				10#$_jp_fraction))
 		fi
-		(( i += n ))
+	fi
 
-		# at this point we have a codepoint and we've filtered out
-		# invalid "looking" bytes, but we still have more work to do
-
-		# check for overlong sequences
-		case "$n" in
-			1) ((cp >= 0x00000000 && cp <= 0x0000007F)) || return 1;;
-			2) ((cp >= 0x00000080 && cp <= 0x000007FF)) || return 1;;
-			3) ((cp >= 0x00000800 && cp <= 0x0000FFFF)) || return 1;;
-			4) ((cp >= 0x00010000 && cp <= 0x0010FFFF)) || return 1;;
-			*) return 1;;
-		esac
-
-		# check for utf-16 surrogate pair domain
-		# U+D800 and U+DFFF
-		((cp >= 0xd800 && cp <= 0xdfff)) && return 1
+	while :; do
+		_jp_status=0
+		if ((_jp_deadline)); then
+			_jp_now=${EPOCHREALTIME/./}
+			((_jp_remaining = _jp_deadline - _jp_now))
+			((_jp_remaining > 0)) || break
+			printf -v _jp_budget '%d.%06d' \
+				"$((_jp_remaining / 1000000))" "$((_jp_remaining % 1000000))"
+			read -r -t "$_jp_budget" -N 8192 _jp_discard || _jp_status=$?
+		else
+			read -r -N 8192 _jp_discard || _jp_status=$?
+		fi
+		((_jp_status == 1)) && return 0
+		((_jp_status == 0)) || break
 	done
+
+	_jp-error "$_jp_lex_offset" 'input read interrupted or timed out'
+}
+
+# Preserve a short unconsumed suffix for tokens that cross a block boundary.
+_jp-fill() {
+	local _jp_chunk _jp_status=0 _jp_end || return 1
+
+	((_jp_base += _jp_pos))
+	_jp_block=${_jp_block:_jp_pos}
+	_jp_pos=0
+
+	if ((_jp_timed)); then
+		_jp_chunk=${_jp_timed_input:_jp_base+${#_jp_block}:_jp_block_size}
+		if ((_jp_base + ${#_jp_block} + ${#_jp_chunk} == ${#_jp_timed_input})); then
+			_jp_eof=1
+		fi
+	else
+		read -r -d '' -n "$_jp_block_size" _jp_chunk || _jp_status=$?
+		case $_jp_status in
+			0)
+				if ((${#_jp_chunk} < _jp_block_size)); then
+					_jp_nul=$((_jp_base + ${#_jp_block} + ${#_jp_chunk}))
+					_jp_eof=1
+				fi
+				;;
+			1)
+				_jp_eof=1
+				_jp_drained=1
+				;;
+			*)
+				_jp_drained=1
+				_jp-lex-error "$((_jp_base + ${#_jp_block} + ${#_jp_chunk}))" \
+					'input read interrupted'
+				return 1
+				;;
+		esac
+	fi
+
+	_jp_block+=$_jp_chunk
+	_jp_size=${#_jp_block}
+	_jp_end=$((_jp_base + _jp_size))
+	if ((_jp_end < _jp_base || (_jp_end << 5) >> 5 != _jp_end)); then
+		_jp-lex-error "$_jp_base" 'input too large for token offsets'
+		return 1
+	fi
 
 	return 0
 }
 
-_jp-parse-object() {
-	# " {"foo": "bar" } "
-	#   |
-	#  _jp_idx
-	local c
-	c=${_jp_input:_jp_idx:1}
-	if [[ $c != '{' ]]; then
-		_jp-error 'internal failed parse object'
+# At entry, the cursor points to the backslash and up to 12 bytes are available.
+_jp-unicode() {
+	local _jp_hex=${_jp_block:_jp_pos+2:4} _jp_cp _jp_low _jp_bytes || return 1
+	if [[ $_jp_hex != $_jp_hex4 ]]; then
+		_jp-lex-error "$((_jp_base + _jp_pos))" 'invalid Unicode escape'
 		return 1
 	fi
-	((_jp_idx++))
 
-	_jp-skip-whitespace
+	_jp_cp=$((16#$_jp_hex))
+	((_jp_pos += 6))
 
-	if ! declare -Ag _jp_object_result=(); then
-		_jp-error 'could not create object result'
+	if ((_jp_cp >= 0xd800 && _jp_cp <= 0xdbff)); then
+		_jp_hex=${_jp_block:_jp_pos+2:4}
+		if [[ ${_jp_block:_jp_pos:2} != '\u' || $_jp_hex != $_jp_hex4 ]]; then
+			_jp-lex-error "$((_jp_base + _jp_pos))" 'expected low surrogate'
+			return 1
+		fi
+
+		_jp_low=$((16#$_jp_hex))
+		if ((_jp_low < 0xdc00 || _jp_low > 0xdfff)); then
+			_jp-lex-error "$((_jp_base + _jp_pos))" 'invalid low surrogate'
+			return 1
+		fi
+
+		((_jp_cp = 0x10000 + ((_jp_cp - 0xd800) << 10) + _jp_low - 0xdc00))
+		((_jp_pos += 6))
+	elif ((_jp_cp == 0)); then
+		_jp-lex-error "$((_jp_base + _jp_pos - 6))" 'NUL in Unicode escape'
+		return 1
+	elif ((_jp_cp >= 0xdc00 && _jp_cp <= 0xdfff)); then
+		_jp-lex-error "$((_jp_base + _jp_pos - 6))" 'lone low surrogate'
 		return 1
 	fi
-	local -n out=_jp_object_result
 
-	c=${_jp_input:_jp_idx:1}
-	if [[ $c == '}' ]]; then
-		((_jp_idx++))
+	# Generate UTF-8 directly so decoding also works in the C locale.
+	if ((_jp_cp < 0x80)); then
+		printf -v _jp_bytes '\\%03o' "$_jp_cp"
+	elif ((_jp_cp < 0x800)); then
+		printf -v _jp_bytes '\\%03o\\%03o' \
+			"$((192 | _jp_cp >> 6))" "$((128 | (_jp_cp & 63)))"
+	elif ((_jp_cp < 0x10000)); then
+		printf -v _jp_bytes '\\%03o\\%03o\\%03o' "$((224 | _jp_cp >> 12))" \
+			"$((128 | (_jp_cp >> 6 & 63)))" "$((128 | (_jp_cp & 63)))"
+	else
+		printf -v _jp_bytes '\\%03o\\%03o\\%03o\\%03o' \
+			"$((240 | _jp_cp >> 18))" "$((128 | (_jp_cp >> 12 & 63)))" \
+			"$((128 | (_jp_cp >> 6 & 63)))" "$((128 | (_jp_cp & 63)))"
+	fi
+
+	printf -v _jp_piece '%b' "$_jp_bytes"
+}
+
+# Keep a single decoded fragment per input block, including split escapes.
+_jp-string-fill() {
+	_jp_parts+=("$_jp_fragment")
+	_jp_fragment=''
+	_jp-fill
+}
+
+_jp-string() {
+	local _jp_sample _jp_piece _jp_c _jp_width || return 1
+	local -a _jp_parts=() || return 1
+	local _jp_fragment=$_jp_payload || return 1
+
+	if [[ -z $_jp_t2 ]]; then
+		# Strict UTF-8 byte classes exclude overlongs, surrogates and > U+10FFFF.
+		local _jp_tail=$'[\200-\277]' || return 1
+		_jp_t2=$'[\302-\337]'$_jp_tail
+		_jp_t3=$'[\341-\354\356-\357]'$_jp_tail$_jp_tail
+		_jp_t3e0=$'\340[\240-\277]'$_jp_tail
+		_jp_t3ed=$'\355[\200-\237]'$_jp_tail
+		_jp_t4=$'[\361-\363]'$_jp_tail$_jp_tail$_jp_tail
+		_jp_t4f0=$'\360[\220-\277]'$_jp_tail$_jp_tail
+		_jp_t4f4=$'\364[\200-\217]'$_jp_tail$_jp_tail
+	fi
+
+	((_jp_pos += 1 + ${#_jp_fragment}))
+
+	while :; do
+		if ((_jp_pos == _jp_size)); then
+			if ((_jp_eof)); then
+				_jp-lex-error "$((_jp_base + _jp_pos))" 'unterminated string'
+				return 1
+			fi
+			_jp-string-fill || return 1
+			continue
+		fi
+
+		_jp_c=${_jp_block:_jp_pos:1}
+		case $_jp_c in
+			'"')
+				((_jp_pos++))
+				_jp_payload=${_jp_parts[*]}$_jp_fragment
+				return 0
+				;;
+
+			'\')
+				if ((_jp_size - _jp_pos < 12 && !_jp_eof)); then
+					_jp-string-fill || return 1
+				fi
+
+				case ${_jp_block:_jp_pos+1:1} in
+					u)
+						_jp-unicode || return 1
+						_jp_fragment+=$_jp_piece
+						continue
+						;;
+					'"'|'\'|'/') _jp_piece=${_jp_block:_jp_pos+1:1};;
+					b) _jp_piece=$'\b';;
+					f) _jp_piece=$'\f';;
+					n) _jp_piece=$'\n';;
+					r) _jp_piece=$'\r';;
+					t) _jp_piece=$'\t';;
+					*)
+						_jp-lex-error "$((_jp_base + _jp_pos))" \
+							'invalid string escape'
+						return 1
+						;;
+				esac
+				((_jp_pos += 2))
+				;;
+
+			[$'\001'-$'\037'])
+				_jp-lex-error "$((_jp_base + _jp_pos))" 'unescaped control byte'
+				return 1
+				;;
+			[$'\200'-$'\377'])
+				if ((_jp_size - _jp_pos < 4 && !_jp_eof)); then
+					_jp-string-fill || return 1
+				fi
+
+				_jp_sample=${_jp_block:_jp_pos:4}
+				case $_jp_sample in
+					$_jp_t2*) _jp_width=2;;
+					$_jp_t3*|$_jp_t3e0*|$_jp_t3ed*) _jp_width=3;;
+					$_jp_t4*|$_jp_t4f0*|$_jp_t4f4*) _jp_width=4;;
+					*)
+						_jp-lex-error "$((_jp_base + _jp_pos))" \
+							'invalid UTF-8'
+						return 1
+						;;
+				esac
+				_jp_piece=${_jp_sample:0:_jp_width}
+				((_jp_pos += _jp_width))
+				;;
+
+			*)
+				if ((_jp_pos == 0)) && [[ $_jp_block != *$_jp_special ]]; then
+					_jp_fragment+=$_jp_block
+					_jp_pos=$_jp_size
+					continue
+				fi
+
+				_jp_sample=${_jp_block:_jp_pos:128}
+				if [[ $_jp_sample == *$_jp_special ]]; then
+					_jp_piece=${_jp_sample%%$_jp_special}
+				else
+					_jp_piece=$_jp_sample
+				fi
+				((_jp_pos += ${#_jp_piece}))
+				;;
+		esac
+
+		_jp_fragment+=$_jp_piece
+	done
+}
+
+_jp-number() {
+	local _jp_sample _jp_run _jp_mantissa _jp_exponent _jp_fraction || return 1
+	_jp_payload=''
+
+	# Every supported Bash integer fits within this bounded spelling.
+	while :; do
+		_jp_sample=${_jp_block:_jp_pos:16}
+		_jp_run=${_jp_sample%%[!0123456789eE.+-]*}
+		_jp_payload+=$_jp_run
+		if ((${#_jp_payload} > 64)); then
+			_jp-lex-error "$_jp_start" 'number too long for a Bash integer'
+			return 1
+		fi
+		((_jp_pos += ${#_jp_run}))
+		[[ $_jp_run == "$_jp_sample" ]] || break
+
+		if ((_jp_pos == _jp_size)); then
+			((_jp_eof)) && break
+			_jp-fill || return 1
+		fi
+	done
+
+	if [[ $_jp_payload == *[.eE]* ]]; then
+		_jp_mantissa=$_jp_payload
+		if [[ $_jp_mantissa == *[eE]* ]]; then
+			_jp_exponent=${_jp_mantissa#*[eE]}
+			_jp_exponent=${_jp_exponent#[+-]}
+			if [[ -z $_jp_exponent || $_jp_exponent == *[!0-9]* ]]; then
+				_jp-lex-error "$_jp_start" 'invalid exponent'
+				return 1
+			fi
+			_jp_mantissa=${_jp_mantissa%%[eE]*}
+		fi
+
+		if [[ $_jp_mantissa == *.* ]]; then
+			_jp_fraction=${_jp_mantissa#*.}
+			if [[ -z $_jp_fraction || $_jp_fraction == *[!0-9]* ]]; then
+				_jp-lex-error "$_jp_start" 'invalid fraction'
+				return 1
+			fi
+			_jp_mantissa=${_jp_mantissa%%.*}
+		fi
+
+		if [[ $_jp_mantissa == $_jp_integer_pattern ]]; then
+			_jp_tag=$_jp_other_number
+			return 0
+		fi
+	elif [[ $_jp_payload == $_jp_integer_pattern ]]; then
+		_jp_tag=$_jp_integer
 		return 0
 	fi
 
-	local -A seen=()
-	local key value typ
-	while true; do
-		# get the key
-		_jp-skip-whitespace
-		key=${| _jp-parse-string; } || return 1
-		if [[ $key == '' ]]; then
-			_jp-error 'object cannot contain empty key'
-			return 1
-		fi
+	_jp-lex-error "$_jp_start" 'invalid number'
+}
 
-		if [[ -n ${seen[$key]} ]]; then
-			_jp-error "duplicate key in object found: ${key@Q}"
-			return 1
-		fi
-		seen[$key]=1
+# The helpers share this call's input window. The grammar reads the token
+# array and, on failure, the saved lexer diagnostic.
+_jp-tokenize() {
+	local _jp_block='' _jp_base=0 _jp_pos=0 _jp_size=0 _jp_eof=0 \
+		_jp_start _jp_tag _jp_payload _jp_c \
+		_jp_sample _jp_word _jp_spaces || return 1
 
-		_jp-skip-whitespace
+	local _jp_special=$'["\\\\\001-\037\200-\377]*' \
+		_jp_whitespace=$' \t\r\n' \
+		_jp_hex4='[[:xdigit:]][[:xdigit:]][[:xdigit:]][[:xdigit:]]' \
+		_jp_integer_pattern='?(-)@(0|[1-9]*([0-9]))' || return 1
 
-		c=${_jp_input:_jp_idx:1}
-		if [[ $c != ':' ]]; then
-			_jp-error 'colon must separate object keys from values'
-			return 1
-		fi
-		((_jp_idx++))
+	local _jp_t2 _jp_t3 _jp_t3e0 _jp_t3ed _jp_t4 _jp_t4f0 _jp_t4f4 ||
+		return 1
 
-		_jp-skip-whitespace
+	until ((_jp_eof)); do
+		_jp-fill || return 1
+		while ((_jp_pos < _jp_size)); do
+			_jp_start=$((_jp_base + _jp_pos))
+			_jp_c=${_jp_block:_jp_pos:1}
+			case $_jp_c in
+				'[') _jp_tag=$_jp_open_array;;
+				']') _jp_tag=$_jp_close_array;;
+				'{') _jp_tag=$_jp_open_object;;
+				'}') _jp_tag=$_jp_close_object;;
+				':') _jp_tag=$_jp_colon;;
+				',') _jp_tag=$_jp_comma;;
 
-		# get the value
-		if [[ -z $typ ]]; then
-			# peek the first value and determine type
-			c=${_jp_input:_jp_idx:1}
-			case "$c" in
-				[0-9] | '-')
-					typ='number'
-					declare -Agi _jp_object_result=()
+				[$_jp_whitespace])
+					if ((_jp_pos == 0)) && [[ $_jp_block != *[!$_jp_whitespace]* ]]; then
+						_jp_pos=$_jp_size
+						continue
+					fi
+					_jp_sample=${_jp_block:_jp_pos:256}
+					if [[ $_jp_sample == *[!$_jp_whitespace]* ]]; then
+						_jp_spaces=${_jp_sample%%[!$_jp_whitespace]*}
+					else
+						_jp_spaces=$_jp_sample
+					fi
+					((_jp_pos += ${#_jp_spaces}))
+					continue
 					;;
-				'"') typ='string';;
+
+				'"')
+					# Most keys and short strings fit in one plain ASCII run.
+					_jp_sample=${_jp_block:_jp_pos+1:64}
+					_jp_payload=${_jp_sample%%$_jp_special}
+					if [[ ${_jp_sample:${#_jp_payload}:1} == '"' ]]; then
+						((_jp_pos += ${#_jp_payload} + 2))
+					else
+						_jp-string || return 1
+					fi
+					_jp_tokens+=("$((_jp_start << 5 | _jp_string))" "$_jp_payload")
+					continue
+					;;
+				[0-9-])
+					_jp-number || return 1
+					if ((_jp_tag == _jp_integer)); then
+						_jp_tokens+=("$((_jp_start << 5 | _jp_tag))" "$_jp_payload")
+					else
+						_jp_tokens+=("$((_jp_start << 5 | _jp_tag))")
+					fi
+					continue
+					;;
+
+				[tfn])
+					case $_jp_c in
+						t)
+							_jp_word='true'
+							_jp_tag=$_jp_true_tag
+							;;
+						f)
+							_jp_word='false'
+							_jp_tag=$_jp_false_tag
+							;;
+						n)
+							_jp_word='null'
+							_jp_tag=$_jp_null_tag
+							;;
+					esac
+
+					if ((_jp_size - _jp_pos < ${#_jp_word} && !_jp_eof)); then
+						_jp-fill || return 1
+					fi
+					if [[ ${_jp_block:_jp_pos:${#_jp_word}} != "$_jp_word" ]]; then
+						_jp-lex-error "$_jp_start" 'invalid literal'
+						return 1
+					fi
+					((_jp_pos += ${#_jp_word} - 1))
+					;;
 				*)
-					_jp-error 'objects can only contain numbers or strings'
+					_jp-lex-error "$_jp_start" 'unexpected byte'
 					return 1
 					;;
 			esac
-		fi
-		case "$typ" in
-			number) value=${| _jp-parse-number; } || return 1;;
-			string) value=${| _jp-parse-string; } || return 1;;
-			*) return 1;; # error alread emitted
-		esac
 
-		_jp-skip-whitespace
-
-		out[$key]=$value
-
-		c=${_jp_input:_jp_idx:1}
-		((_jp_idx++))
-
-		case "$c" in
-			',') continue;;
-			'}') break;;
-			*)
-				_jp-error "unexpected token in object: ${c@Q}"
-				return 1
-		esac
+			_jp_tokens+=("$((_jp_start << 5 | _jp_tag))")
+			((_jp_pos++))
+		done
 	done
 
-	return 0
+	if ((_jp_nul >= 0)); then
+		_jp-lex-error "$_jp_nul" 'input contains NUL'
+		return 1
+	fi
+
+	_jp_tokens+=("$(((_jp_base + _jp_pos) << 5 | _jp_end_tag))")
 }
 
-_jp-parse-array() {
-	# " [1,2,3]"
-	#   |
-	#  _jp_idx
-	local c
-	c=${_jp_input:_jp_idx:1}
-	if [[ $c != '[' ]]; then
-		_jp-error 'internal failed parse array'
+_jp-syntax-error() {
+	if (((_jp_tokens[_jp_cursor] & 31) == _jp_invalid)); then
+		_jp-error "$_jp_lex_offset" "$_jp_lex_message"
 		return 1
 	fi
-	((_jp_idx++))
 
-	_jp-skip-whitespace
+	_jp-error "$((_jp_tokens[_jp_cursor] >> 5))" "$1"
+}
 
-	if ! declare -ag _jp_array_result=(); then
-		_jp-error 'could not created array result'
-		return 1
-	fi
-	local -n out=_jp_array_result
-
-	c=${_jp_input:_jp_idx:1}
-	if [[ $c == ']' ]]; then
-		((_jp_idx++))
-		return 0
-	fi
-
-	# peek the first value and determine type
-	local typ
-	case "$c" in
-		[0-9] | '-')
-			declare -agi _jp_array_result=()
-			typ='number'
+_jp-value() {
+	case $_jp_tag in
+		"$_jp_string") _jp_value=${_jp_tokens[_jp_cursor+1]};;
+		"$_jp_integer")
+			_jp_value=${_jp_tokens[_jp_cursor+1]}
+			# Short integers fit even a signed 32-bit result.
+			if ((${#_jp_value} > 9)) &&
+				! printf -v _jp_value '%d' "$_jp_value" 2>/dev/null; then
+				_jp-syntax-error 'integer outside Bash range'
+				return 1
+			fi
 			;;
-		'"') typ='string';;
+		"$_jp_other_number"|"$_jp_true_tag"|"$_jp_false_tag"|"$_jp_null_tag")
+			_jp-syntax-error 'unsupported JSON value'
+			return 1
+			;;
 		*)
-			_jp-error 'arrays can only contain numbers or strings'
+			_jp-syntax-error 'expected string or integer'
 			return 1
 			;;
 	esac
 
-	local value
-	while true; do
-		_jp-skip-whitespace
-		case "$typ" in
-			number) value=${| _jp-parse-number; } || return 1;;
-			string) value=${| _jp-parse-string; } || return 1;;
-			*) return 1;;
-		esac
-		_jp-skip-whitespace
+	((_jp_cursor += 1 + (_jp_tag & 1)))
+}
 
-		out+=("$value")
-
-		c=${_jp_input:_jp_idx:1}
-		((_jp_idx++))
-
-		case "$c" in
-			',') continue;;
-			']') break;;
-			*)
-				_jp-error "unexpected token in array: ${c@Q}"
+# Start on the first member or element and leave the cursor on the closer.
+_jp-elements() {
+	while :; do
+		if ((_jp_closing == _jp_close_object)); then
+			if (((_jp_tokens[_jp_cursor] & 31) != _jp_string)); then
+				_jp-syntax-error 'expected object key'
 				return 1
-		esac
+			fi
+			_jp_key=${_jp_tokens[_jp_cursor+1]}
+			if [[ -z $_jp_key ]]; then
+				_jp-syntax-error 'empty object key'
+				return 1
+			fi
+			if [[ ${_jp_members[$_jp_key]+set} ]]; then
+				_jp-syntax-error "duplicate object key ${_jp_key@Q}"
+				return 1
+			fi
+			((_jp_cursor += 2))
+
+			if (((_jp_tokens[_jp_cursor] & 31) != _jp_colon)); then
+				_jp-syntax-error 'expected colon'
+				return 1
+			fi
+			((_jp_cursor++))
+		fi
+
+		_jp_tag=$((_jp_tokens[_jp_cursor] & 31))
+		if ((_jp_tag == _jp_closing)); then
+			if ((_jp_closing == _jp_close_object)); then
+				_jp-syntax-error 'expected value after colon'
+			else
+				_jp-syntax-error 'expected value after comma'
+			fi
+			return 1
+		fi
+		if ((_jp_element && _jp_element != _jp_tag)); then
+			_jp-syntax-error 'expected matching value type'
+			return 1
+		fi
+		_jp-value || return 1
+		_jp_element=$_jp_tag
+
+		if ((_jp_closing == _jp_close_object)); then
+			_jp_members[$_jp_key]=$_jp_value
+		else
+			_jp_items+=("$_jp_value")
+		fi
+
+		_jp_tag=$((_jp_tokens[_jp_cursor] & 31))
+		((_jp_tag == _jp_closing)) && return 0
+		if ((_jp_tag != _jp_comma)); then
+			_jp-syntax-error 'expected comma or closing delimiter'
+			return 1
+		fi
+		((_jp_cursor++))
 	done
-
-	return 0
 }
 
-_jp-parse-unicode-string() {
-	# %x75 4HEXDIG )  ; uXXXX                U+XXXX
+_jp-parse-tokens() {
+	local _jp_cursor=0 _jp_tag=$((_jp_tokens[0] & 31)) \
+		_jp_closing=0 _jp_element=0 \
+		_jp_key _jp_value _jp_result_name || return 1
 
-	# "\u1234"
-	#   |
-	#  _jp_idx
-	local c=${_jp_input:_jp_idx:1}
-	if [[ $c != 'u' ]]; then
-		_jp-error 'internal failed unicode string'
-		return 1
-	fi
-
-	local cp=${_jp_input:_jp_idx+1:4}
-	local re='^[a-fA-F0-9]{4}$'
-
-	# validate the code point we see
-	if ! [[ $cp =~ $re ]]; then
-		_jp-error "invalid unicode code point: ${cp@Q}"
-		return 1
-	fi
-
-	((_jp_idx += 4))
-
-	# turn the code-point hex string into an actual number
-	cp=$((16#$cp))
-
-	if ((0xDC00 <= cp && cp <= 0xDFFF)); then
-		_jp-error 'invalid lone low surrogate found'
-		return 1
-	fi
-
-	# check for surrogate pair
-	if ((0xD800 <= cp && cp <= 0xDBFF)); then
-		local high_cp=$cp
-		local low_cp
-
-		# we have a surrogate pair - get the trailing code point now
-		local s=${_jp_input:_jp_idx+1:2}
-
-		if [[ $s != '\u' ]]; then
-			_jp-error "invalid surrogate pair: ${s@Q}"
-			return 1
-		fi
-
-		((_jp_idx += 2))
-		low_cp=${_jp_input:_jp_idx+1:4}
-
-		# validate the code point we see
-		if ! [[ $low_cp =~ $re ]]; then
-			_jp-error "invalid unicode code point: ${low_cp@Q}"
-			return 1
-		fi
-
-		((_jp_idx += 4))
-
-		low_cp=$((16#$low_cp))
-		if ! ((0xDC00 <= low_cp && low_cp <= 0xDFFF)); then
-			local hex
-			printf -v hex '%04x' "$low_cp"
-			_jp-error "invalid unicode surrogate pair low code point: $hex"
-			return 1
-		fi
-
-		((cp = 0x10000))
-		((cp += (high_cp & 0x03FF) << 10))
-		((cp += (low_cp & 0x03FF) ))
-	fi
-
-	# validate the codpoint received
-	if ((cp == 0)); then
-		_jp-error 'nul found in unicode escaped char'
-		return 1
-	fi
-
-	# turn the unicode codepoint into its char
-	local out hex
-	printf -v hex '%08x' "$cp"
-	printf -v out "\\U$hex"
-
-	REPLY=$out
-}
-
-# "foo\rbar"
-_jp-parse-special-string() {
-	# optionally process the special char
-	# %x22 /          ; "    quotation mark  U+0022
-	# %x5C /          ; \    reverse solidus U+005C
-	# %x2F /          ; /    solidus         U+002F
-	# %x62 /          ; b    backspace       U+0008
-	# %x66 /          ; f    form feed       U+000C
-	# %x6E /          ; n    line feed       U+000A
-	# %x72 /          ; r    carriage return U+000D
-	# %x74 /          ; t    tab             U+0009
-	# %x75 4HEXDIG )  ; uXXXX                U+XXXX
-
-	local c=${_jp_input:_jp_idx:1}
-	local out
-	case "$c" in
-		'"') out='"';;
-		'\') out='\';;
-		'/') out='/';;
-		'b') out=$'\b';;
-		'f') out=$'\f';;
-		'n') out=$'\n';;
-		'r') out=$'\r';;
-		't') out=$'\t';;
-		'u')
-			out=${| _jp-parse-unicode-string; } || return 1
+	case $_jp_tag in
+		"$_jp_open_array")
+			local -a _jp_items=() || return 1
+			_jp_closing=$_jp_close_array
 			;;
-		*)
-			_jp-error "unknown escape char: ${c@Q}"
-			return 1
+		"$_jp_open_object")
+			local -A _jp_members=() || return 1
+			_jp_closing=$_jp_close_object
 			;;
 	esac
 
-	REPLY=$out
-}
-
-# parse a string starting at the first '"' character
-_jp-parse-string() {
-	local s=''
-	local c b
-
-	c=${_jp_input:_jp_idx:1}
-	if [[ $c != '"' ]]; then
-		_jp-error '_jp-parse-string called with non-string'
-		return 1
-	fi
-
-	((_jp_idx++))
-
-	# user gave us an empty string
-	c=${_jp_input:_jp_idx:1}
-	if [[ $c == '"' ]]; then
-		((_jp_idx++))
-		REPLY=''
-		return 0
-	fi
-
-	# user gave us a NON empty string lol
-	local closed='false'
-	for (( ; _jp_idx < _jp_len; _jp_idx++)); do
-		c=${_jp_input:_jp_idx:1}
-		printf -v b '%d' "'$c"
-
-		if ((b < 0x20)); then
-			_jp-error 'character below 0x20 must be escaped'
-			return 1
+	if ((_jp_closing)); then
+		((_jp_cursor++))
+		if (((_jp_tokens[_jp_cursor] & 31) != _jp_closing)); then
+			_jp-elements || return 1
 		fi
+		((_jp_cursor++))
+	else
+		_jp-value || return 1
+	fi
 
-		case "$c" in
-			'\')
-				((_jp_idx++))
-				c=${| _jp-parse-special-string; } || return 1
-				s+=$c
-				;;
-			'"')
-				((_jp_idx++))
-				closed='true'
-				break
-				;;
-			*) s+=$c;;
-		esac
-		if ((_jp_idx >= 100)); then
-			_jp-prune-input
-		fi
-	done
-
-	if ! $closed; then
-		_jp-error 'string opens but never closes'
+	if (((_jp_tokens[_jp_cursor] & 31) != _jp_end_tag)); then
+		_jp-syntax-error 'trailing input'
 		return 1
 	fi
 
-	REPLY=$s
+	# Release token storage before allocating the native result.
+	_jp_tokens=()
+
+	# A caller can change the target's attributes through JSONREPLY.
+	# Clear arithmetic and case conversions before assigning string data.
+	case $_jp_closing in
+		"$_jp_close_object")
+			_jp_result_name=_jp_object_result
+			if ((_jp_element == _jp_integer)); then
+				declare -gAi +lu _jp_object_result=() || return 1
+			else
+				declare -gA +ilu _jp_object_result=() || return 1
+			fi
+
+			for _jp_key in "${!_jp_members[@]}"; do
+				declare -gA _jp_object_result+=(
+					["$_jp_key"]="${_jp_members[$_jp_key]}"
+				) || return 1
+			done
+			;;
+		"$_jp_close_array")
+			_jp_result_name=_jp_array_result
+			if ((_jp_element == _jp_integer)); then
+				declare -gai +lu _jp_array_result=("${_jp_items[@]}") || return 1
+			else
+				declare -ga +ilu _jp_array_result=("${_jp_items[@]}") || return 1
+			fi
+			;;
+		*)
+			if ((_jp_tag == _jp_integer)); then
+				_jp_result_name=_jp_num_result
+				declare -gi +lu _jp_num_result="$_jp_value" || return 1
+			else
+				_jp_result_name=_jp_string_result
+				declare -g +ilu _jp_string_result="$_jp_value" || return 1
+			fi
+			;;
+	esac
+
+	declare -gn JSONREPLY=$_jp_result_name
 }
 
-# parse a number, positive or negative integers only.
-# "-0" is allowed, no exponents or fraction values are
-# permitted.  no leading zeroes allowed.
-_jp-parse-number() {
-	# ex: "12345", num=1, _jp_idx -> 2
-	local c=${_jp_input:_jp_idx:1}
-	local num=$c
-
-	if [[ $num != [0-9-] ]]; then
-		_jp-error 'invalid number given to _jp-parse-number'
-		return 1
-	fi
-
-	((_jp_idx++))
-
-	# sanity check, a number can only be so long
-	local digits=0
-	for (( ; _jp_idx < _jp_len; _jp_idx++)); do
-		c=${_jp_input:_jp_idx:1}
-		#printf -v b '%d' "'$c"
-
-		case "$c" in
-			[0-9]) num+=$c;;
-			[eE.])
-				_jp-error "number unsupported"
-				return 1
-				;;
-			*) break;;
-		esac
-		((digits++))
-		if ((digits >= 100)); then
-			_jp-error "number too long: ${num@Q}"
-			return 1
-		fi
-	done
-
-	# got *something* like a number - validate it
-	if [[ $num == '-' ]]; then
-		_jp-error 'invalid number - only "-" found'
-		return 1
-	fi
-
-	# don't allow leading zeroes
-	if [[ $num == '0' || $num == '-0' ]]; then
-		:
-	elif [[ $num == 0* || $num == -0* ]]; then
-		_jp-error 'leading zeroes found in number'
-		return 1
-	fi
-
-	# check for overflow
-	local parsed
-	if ! printf -v parsed '%d' "$num"; then
-		_jp-error "invalid number given: ${num@Q}"
-		return 1
-	fi
-
-	_jp-prune-input
-	REPLY=$parsed
-}
-
-_jp-debug() {
-	local msg=$*
-	local lhs=${_jp_input:0:_jp_idx}
-	local c=${_jp_input:_jp_idx:1}
-	local rhs=${_jp_input:_jp_idx+1}
-
-	rhs=${rhs//$'\n'}
-	c=${c//$'\n'/ }
-	lhs=${lhs//$'\n'}
-
-	c=$'\e[42m\e[1m'$c$'\e[0m'
-
-	local i
-	printf -v i '%4d' "$_jp_idx"
-
-	echo "(_jp_idx $i): $lhs$c$rhs $msg" >&2
-}
-
-_jp-error() {
-	# this is wrong because of chunking and not being bytes
-	echo "[json-parse] error at offset $_jp_idx: $*" >&2
-}
-
-# take JSON data from stdin, parse it, and return the variable that is set
 _jp-json-parse() {
-	if ! local LC_ALL=C.UTF-8; then
-		_jp-error 'cannot set locale'
-		return 1
+	local LC_ALL=C IFS='' || return 1
+	local _jp_timed=0 _jp_drained=0 _jp_nul=-1 \
+		_jp_clock_start=0 _jp_timed_input='' \
+		_jp_lex_offset=0 _jp_lex_message='' _jp_invalid=26 || return 1
+
+	# Bits 1-4 hold the kind. Bit 0 marks an adjacent string payload.
+	local _jp_end_tag=0 _jp_open_array=2 _jp_close_array=4 \
+		_jp_open_object=6 _jp_close_object=8 \
+		_jp_colon=10 _jp_comma=12 _jp_string=15 _jp_integer=17 \
+		_jp_other_number=18 _jp_true_tag=20 _jp_false_tag=22 \
+		_jp_null_tag=24 _jp_block_size=1024 || return 1
+	local -a _jp_tokens=() || return 1
+
+	if [[ ${TMOUT:-0} != 0 && ! -f /dev/stdin ]]; then
+		_jp-read-timed || return 1
 	fi
 
-	local _jp_idx=0
-	local _jp_len=0
-	local _jp_input=''
-	local _jp_total_idx=0
-
-	# read the data into a string
-	local code
-	IFS= read -r -d '' _jp_input
-	code=$?
-
-	if ((code == 0)); then
-		_jp-error 'input contains NUL'
-		return 1
+	if ! _jp-tokenize; then
+		[[ $_jp_lex_message ]] || return 1
+		if ((_jp_nul >= 0 && _jp_lex_offset >= _jp_nul)); then
+			_jp_lex_offset=$_jp_nul
+			_jp_lex_message='input contains NUL'
+		fi
+		_jp_tokens+=("$_jp_invalid")
+		if ((!_jp_drained)); then
+			_jp-drain || return 1
+		fi
 	fi
-	if ((code > 128)); then
-		_jp-error 'input timed out while reading'
-		return 1
-	fi
-
-	# validate it as UTF-8
-	if ! _jp-validate-utf8 "$_jp_input"; then
-		_jp-error '_jp_input must be UTF8'
-		return 1
-	fi
-
-	# actually start doing some json parsing
-	_jp_idx=0
-	_jp_len=${#_jp_input}
-
-	# first things first, skip any whitespace
-	_jp-skip-whitespace
-
-	# parse the value seen
-	local c
-	c=${_jp_input:_jp_idx:1}
-
-	local result_name
-	case "$c" in
-		'"')
-			local s
-			s=${| _jp-parse-string; } || return 1
-			declare -g _jp_string_result="$s"
-			result_name=_jp_string_result
-			;;
-		[0-9] | '-')
-			local num
-			num=${| _jp-parse-number; } || return 1
-			declare -gi _jp_num_result="$num"
-			result_name=_jp_num_result
-			;;
-		'[')
-			_jp-parse-array || return 1
-			result_name=_jp_array_result
-			;;
-		'{')
-			_jp-parse-object || return 1
-			result_name=_jp_object_result
-			;;
-		't' | 'f' | 'n')
-			_jp-error 'null/true/false unsupported'
-			return 1
-			;;
-		*)
-			_jp-error "unknown json value: ${c@Q}"
-			return 1
-			;;
-	esac
-
-	_jp-skip-whitespace
-
-	# we are done parsing, ensure things look right
-	if ((_jp_total_idx != _jp_len)); then
-		_jp-error 'all input not consumed'
-		return 1
-	fi
-
-	# finally, set the out variable
-	if ! declare -gn JSONREPLY=$result_name; then
-		_jp-error 'could not set JSONREPLY variable'
-		return 1
-	fi
-
-	return 0
+	((_jp_timed)) && _jp_timed_input=''
+	_jp-parse-tokens
 }
 
 json-parse() {
-	# save the shell options and restore them upon completion
 	local -
 	set +eu
-
-	# pattern matching must be case sensitive
-	local code
-	local nocasematch='false'
-
-	if shopt -q nocasematch; then
-		nocasematch='true'
-		shopt -u nocasematch
+	if ! shopt -q nocasematch && ! shopt -q localvar_inherit; then
+		_jp-json-parse || return $?
+		return 0
 	fi
 
-	_jp-json-parse "$@"
-	code=$?
+	set -- "$BASHOPTS"
+	shopt -u localvar_inherit nocasematch
 
-	if $nocasematch; then
-		shopt -s nocasematch
+	if _jp-json-parse; then
+		set -- "$1" 0
+	else
+		set -- "$1" "$?"
 	fi
 
-	return "$code"
+	[[ :$1: == *:localvar_inherit:* ]] && shopt -s localvar_inherit
+	[[ :$1: == *:nocasematch:* ]] && shopt -s nocasematch
+	return "$2"
 }
 
-if ! (return 0 &>/dev/null); then
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+	# A caller can also source this file with its path as $0.
+	return 0 2>/dev/null || :
+
 	json-parse "$@" || exit 1
+
 	declare -p JSONREPLY
 	declare -p "${!JSONREPLY}"
-
-	echo "flags = ${!JSONREPLY@a}"
+	printf 'flags = %s\n' "${!JSONREPLY@a}"
 fi

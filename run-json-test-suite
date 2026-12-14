@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Run the JSONTestSuite submodule's parsing corpus against json-parse.bash."""
+
+import argparse
+from collections import Counter
+import math
+from pathlib import Path
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parent
+CORPUS = ROOT / "tests" / "JSONTestSuite" / "test_parsing"
+PARSER = ROOT / "json-parse.bash"
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--bash", default="bash", help="Bash 5.3+ executable (default: bash)")
+    cli.add_argument("--filter", default="*.json", help="fixture filename glob")
+    cli.add_argument("--timeout", type=float, default=5, help="seconds per case (default: 5)")
+    args = cli.parse_args()
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        cli.error("--timeout must be a finite positive number")
+    if not CORPUS.is_dir():
+        cli.error("JSONTestSuite is not initialized; run from the repository root: "
+                  "git submodule update --init -- tests/JSONTestSuite")
+
+    fixtures = sorted(path for path in CORPUS.iterdir()
+                      if path.is_file() and path.suffix == ".json"
+                      and path.name.startswith(("y_", "n_", "i_"))
+                      and path.match(args.filter))
+    if not fixtures:
+        cli.error("no fixtures matched --filter")
+
+    # Check the runtime before any rejection can be mistaken for a passing n_ case.
+    try:
+        check = subprocess.run(
+            [args.bash, "--noprofile", "--norc", "-c",
+             '(( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && '
+             'BASH_VERSINFO[1] >= 3) )) || exit 2; source "$1"',
+             "json-test-suite", str(PARSER)],
+            capture_output=True, timeout=args.timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        cli.error(f"cannot start Bash: {error}")
+    if check.returncode:
+        cli.error("Bash 5.3+ must be able to source json-parse.bash: "
+                  + check.stderr.decode("utf-8", errors="backslashreplace"))
+
+    counts = Counter()
+    for fixture in fixtures:
+        # Feed the original bytes directly, including NULs and invalid UTF-8.
+        with fixture.open("rb") as source:
+            try:
+                result = subprocess.run(
+                    [args.bash, "--noprofile", "--norc", "-c",
+                     'source "$1" || exit 2; json-parse',
+                     "json-test-suite", str(PARSER)],
+                    stdin=source, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE, timeout=args.timeout,
+                )
+                outcome = {0: "accepted", 1: "rejected"}.get(result.returncode, "crash")
+                detail = result.stderr.decode("utf-8", errors="backslashreplace").strip()
+                if outcome == "crash":
+                    detail = f"exit {result.returncode}: {detail}"
+            except subprocess.TimeoutExpired:
+                outcome, detail = "timeout", f"exceeded {args.timeout:g}s"
+
+        expected = {"y": "accepted", "n": "rejected", "i": "either"}[fixture.name[0]]
+        if outcome in ("crash", "timeout"):
+            status = "FAIL"
+        elif expected == "either":
+            status = "OPTIONAL"
+        else:
+            status = "PASS" if outcome == expected else "FAIL"
+        counts[status] += 1
+        counts[outcome] += 1
+        print(f"{status:8} {fixture.name}: {outcome} (expected {expected})")
+        if status == "FAIL" and detail:
+            print(f"         {detail}")
+
+    print(f"\n{len(fixtures)} cases: {counts['PASS']} passed, "
+          f"{counts['FAIL']} failed, {counts['OPTIONAL']} optional; "
+          f"{counts['crash']} crashes, {counts['timeout']} timeouts")
+    return 1 if counts["FAIL"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

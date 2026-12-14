@@ -45,8 +45,56 @@ Known Limitations
 1. Requires bash 5.3 or newer.
 2. Only supports a very small subset of the JSON spec.
 3. A number of "-0" is treated as "0" (the sign is lost).
-4. The test suite sucks lmao.
+4. The full JSONTestSuite reports failures for unsupported JSON features.
 5. If run in a pipeline the JSONREPLY variable will not be set.
+
+Tests
+-----
+
+Run the original smoke tests from the repository root with Bash 5.3 or newer:
+
+```sh
+./run-tests
+```
+
+The [JSONTestSuite](https://github.com/nst/JSONTestSuite) fixtures are an external
+Git submodule pinned to a specific upstream commit. Initialize it once from the
+repository root (requires network access):
+
+```sh
+git submodule update --init -- tests/JSONTestSuite
+```
+
+Alternatively, use `git clone --recurse-submodules` when cloning this repository.
+After switching branches or pulling a changed submodule reference, rerun the
+update command to check out the recorded version.
+
+Run the parsing corpus with Python 3.8+ and Bash 5.3+ (no Python packages required;
+runs offline after initialization):
+
+```sh
+./run-json-test-suite
+./run-json-test-suite --filter 'n_*.json'
+./run-json-test-suite --bash /path/to/bash --timeout 10
+```
+
+The runner works from any directory and starts a fresh Bash process for each
+fixture, passing its original bytes on stdin. It reports required passes/failures
+and optional implementation-dependent cases separately. Each case has a
+five-second timeout by default. Exit status is 0 when all required expectations
+pass, 1 for mismatches/crashes/timeouts, and 2 for setup or argument errors.
+Unsupported features still count as failures; the current parser is not expected
+to pass the full suite. These tests check acceptance/rejection, not parsed values.
+Upstream prefixes define expectations: `y_` must be accepted, `n_` must be
+rejected, and `i_` may be accepted or rejected. Crashes and timeouts always fail.
+The runner uses only `test_parsing/`, not the upstream transformation tests.
+The submodule includes the upstream [MIT license](tests/JSONTestSuite/LICENSE).
+This repository stores the dependency URL in `.gitmodules` and its commit as a
+Git submodule reference, rather than tracking individual upstream files.
+
+To deliberately update the dependency, fetch in `tests/JSONTestSuite`, check out
+the chosen upstream commit there, rerun the tests, then stage and commit
+`tests/JSONTestSuite` in this repository to record the new reference.
 
 YouTube
 -------

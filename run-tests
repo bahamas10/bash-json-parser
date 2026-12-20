@@ -6,3 +6,10 @@ for f in ./tests/*.json; do
 	echo "$f"
 	json-parse < "$f" || exit 1
 done
+
+# Ensure -i does not leak from numeric objects/arrays to subsequent ones
+json-parse <<< '{"a": 1}' && json-parse <<< '{"k": "a[$(echo RCE >&2)]"}' || exit 1
+[[ ${!JSONREPLY@a} == 'A' && ${JSONREPLY[k]} == 'a[$(echo RCE >&2)]' ]] || exit 1
+
+json-parse <<< '[1]' && json-parse <<< '["a[$(echo RCE >&2)]"]' || exit 1
+[[ ${!JSONREPLY@a} == 'a' && ${JSONREPLY[0]} == 'a[$(echo RCE >&2)]' ]] || exit 1

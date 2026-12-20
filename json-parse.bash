@@ -175,7 +175,7 @@ _jp-parse-object() {
 
 	_jp-skip-whitespace
 
-	if ! declare -Ag _jp_object_result=(); then
+	if ! declare -Ag +i _jp_object_result=(); then
 		_jp-error 'could not create object result'
 		return 1
 	fi
@@ -270,7 +270,7 @@ _jp-parse-array() {
 
 	_jp-skip-whitespace
 
-	if ! declare -ag _jp_array_result=(); then
+	if ! declare -ag +i _jp_array_result=(); then
 		_jp-error 'could not created array result'
 		return 1
 	fi

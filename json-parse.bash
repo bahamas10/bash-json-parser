@@ -175,11 +175,7 @@ _jp-parse-object() {
 
 	_jp-skip-whitespace
 
-	if ! declare -Ag _jp_object_result=(); then
-		_jp-error 'could not create object result'
-		return 1
-	fi
-	local -n out=_jp_object_result
+	local -n out=_jp_tmp_obj
 
 	c=${_jp_input:_jp_idx:1}
 	if [[ $c == '}' ]]; then
@@ -222,7 +218,7 @@ _jp-parse-object() {
 			case "$c" in
 				[0-9] | '-')
 					typ='number'
-					declare -Agi _jp_object_result=()
+					_jp_tmp_is_num='true'
 					;;
 				'"') typ='string';;
 				*)
@@ -270,11 +266,7 @@ _jp-parse-array() {
 
 	_jp-skip-whitespace
 
-	if ! declare -ag _jp_array_result=(); then
-		_jp-error 'could not created array result'
-		return 1
-	fi
-	local -n out=_jp_array_result
+	local -n out=_jp_tmp_arr
 
 	c=${_jp_input:_jp_idx:1}
 	if [[ $c == ']' ]]; then
@@ -286,7 +278,7 @@ _jp-parse-array() {
 	local typ
 	case "$c" in
 		[0-9] | '-')
-			declare -agi _jp_array_result=()
+			_jp_tmp_is_num='true'
 			typ='number'
 			;;
 		'"') typ='string';;
@@ -626,27 +618,26 @@ _jp-json-parse() {
 	local c
 	c=${_jp_input:_jp_idx:1}
 
-	local result_name
+	local result_type _jp_tmp_str _jp_tmp_num
+	local _jp_tmp_is_num='false'
+	local -a _jp_tmp_arr=()
+	local -A _jp_tmp_obj=()
 	case "$c" in
 		'"')
-			local s
-			s=${| _jp-parse-string; } || return 1
-			declare -g _jp_string_result="$s"
-			result_name=_jp_string_result
+			_jp_tmp_str=${| _jp-parse-string; } || return 1
+			result_type='string'
 			;;
 		[0-9] | '-')
-			local num
-			num=${| _jp-parse-number; } || return 1
-			declare -gi _jp_num_result="$num"
-			result_name=_jp_num_result
+			_jp_tmp_num=${| _jp-parse-number; } || return 1
+			result_type='number'
 			;;
 		'[')
 			_jp-parse-array || return 1
-			result_name=_jp_array_result
+			result_type='array'
 			;;
 		'{')
 			_jp-parse-object || return 1
-			result_name=_jp_object_result
+			result_type='object'
 			;;
 		't' | 'f' | 'n')
 			_jp-error 'null/true/false unsupported'
@@ -665,6 +656,43 @@ _jp-json-parse() {
 		_jp-error 'all input not consumed'
 		return 1
 	fi
+
+	# commit the validated result only after the entire input is consumed
+	local result_name
+	case "$result_type" in
+		string)
+			declare -g _jp_string_result="$_jp_tmp_str"
+			result_name=_jp_string_result
+			;;
+		number)
+			declare -gi _jp_num_result="$_jp_tmp_num"
+			result_name=_jp_num_result
+			;;
+		array)
+			if ! declare -ag +i _jp_array_result=("${_jp_tmp_arr[@]}"); then
+				_jp-error 'could not create array result'
+				return 1
+			fi
+			if [[ $_jp_tmp_is_num == 'true' ]]; then
+				declare -agi _jp_array_result
+			fi
+			result_name=_jp_array_result
+			;;
+		object)
+			if ! declare -Ag +i _jp_object_result=(); then
+				_jp-error 'could not create object result'
+				return 1
+			fi
+			local k
+			for k in "${!_jp_tmp_obj[@]}"; do
+				_jp_object_result[$k]=${_jp_tmp_obj[$k]}
+			done
+			if [[ $_jp_tmp_is_num == 'true' ]]; then
+				declare -Agi _jp_object_result
+			fi
+			result_name=_jp_object_result
+			;;
+	esac
 
 	# finally, set the out variable
 	if ! declare -gn JSONREPLY=$result_name; then

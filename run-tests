@@ -6,3 +6,10 @@ for f in ./tests/*.json; do
 	echo "$f"
 	json-parse < "$f" || exit 1
 done
+
+# Ensure failed parses do not clobber active JSONREPLY
+json-parse <<< '{"a":"ok"}' && ! json-parse <<< '{"a":"bad","x":}' 2>/dev/null && [[ ${!JSONREPLY@a} == 'A' && ${JSONREPLY[a]} == 'ok' ]] || exit 1
+json-parse <<< '{"a":"ok"}' && ! json-parse <<< '{"a":1,"x":}' 2>/dev/null && [[ ${!JSONREPLY@a} == 'A' && ${JSONREPLY[a]} == 'ok' ]] || exit 1
+json-parse <<< '["ok"]' && ! json-parse <<< '["bad",null]' 2>/dev/null && [[ ${!JSONREPLY@a} == 'a' && ${JSONREPLY[0]} == 'ok' ]] || exit 1
+json-parse <<< '"ok"' && ! json-parse <<< '"bad" x' 2>/dev/null && [[ $JSONREPLY == 'ok' ]] || exit 1
+json-parse <<< '1' && ! json-parse <<< '2 x' 2>/dev/null && [[ $JSONREPLY == '1' ]] || exit 1
